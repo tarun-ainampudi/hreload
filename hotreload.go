@@ -30,6 +30,9 @@ func commandHandler(command string,project_path string) {
 		execCmd = exec.Command("cmd","/c",command)
 	}else{
 		execCmd = exec.Command("sh","-c",command)
+		// execCmd.SysProcAttr = &syscall.SysProcAttr{
+		// 	Setpgid: true,
+		// }
 	}
 	//execCmd.Stdout = os.Stdout
 	execCmd.Stderr = os.Stderr
@@ -38,7 +41,7 @@ func commandHandler(command string,project_path string) {
 	if err != nil {
 		fmt.Printf("\nError executing command: %v\n", err)
 	}else{
-	fmt.Printf("\nCommand executed successfully\n")
+		fmt.Printf("\nCommand executed successfully\n")
 	}
 }
 
@@ -46,25 +49,25 @@ func main() {
 
 	root := flag.String("root", "", "path to the project folder")
 	build := flag.String("build", "", "command to build the project")
-	execCmd := flag.String("exec", "", "command to execute the project")
+	var_exec := flag.String("exec", "", "command to execute the project")
 	flag.Parse()
 
-	if *root == "" || *build == "" || *execCmd == "" {
+	if *root == "" || *build == "" || *var_exec == "" {
 	fmt.Printf("\nInclude .exe for output file in build command and for exec command if windows\n")
 	flag.Usage()
 	fmt.Printf("\n")
 	return
 	}else{
 		//Write all the print statements in to a log file
-		fmt.Printf("\nHotreload is running with root: %s, build command: %s, exec command: %s\n", *root, *build, *execCmd)
+		fmt.Printf("\nHotreload is running with root: %s, build command: %s, exec command: %s\n", *root, *build, *var_exec)
 		fmt.Printf("\nRoot path: %s\n", *root)
 		var project_path string = parsePath(*root)
 		fmt.Printf("\nParsed root path: %s\n", project_path)
 		commandHandler(*build, project_path)
 		if runtime.GOOS == "windows" {
-			*execCmd = strings.ReplaceAll(*execCmd, "/", "\\")
+			*var_exec = strings.ReplaceAll(*var_exec, "/", "\\")
 		}
-		commandHandler(*execCmd, project_path)
+		commandHandler(*var_exec, project_path)
 		
 		watcher, err := fsnotify.NewWatcher()
 		defer fmt.Printf("\nWatcher closed\n")
@@ -89,7 +92,21 @@ func main() {
 		for {
 		select {
 		case event := <-watcher.Events:
-			fmt.Printf("\nFile event detected: %s\n", event.Name)
+			fmt.Printf("\nFile event detected: %s\n", event)
+			if event.Has(fsnotify.Write) {
+				fmt.Printf("\nFile modified: %s\n", event.Name)
+
+				// fmt.Printf("\nKilling the running process\n")
+				// pid := execCmd.Process.Pid
+				// if runtime.GOOS == "windows" {
+				// 	exec.Command("taskkill", "/T", "/F", "/PID", strconv.Itoa(pid)).Run()
+				// } else {
+				// 	syscall.Kill(-pid, syscall.SIGKILL)
+				// }
+
+				commandHandler(*build, project_path)
+				commandHandler(*var_exec, project_path)
+			}
 		case err := <-watcher.Errors:
 			fmt.Printf("\nFile watch Error detected: %v\n", err)
 			}
