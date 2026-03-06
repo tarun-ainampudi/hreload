@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"strings"
 	"runtime"
+	"github.com/fsnotify/fsnotify"
 )
 
 func parsePath(path string) string {
@@ -24,11 +25,16 @@ func parsePath(path string) string {
 
 func commandHandler(command string,project_path string) {
 	fmt.Printf("\nExecuting command: %s\n", command)
-	execCmd := exec.Command("cmd", "/C", command)
-	execCmd.Stdout = os.Stdout
+	var execCmd *exec.Cmd
+	if runtime.GOOS == "windows" {
+		execCmd = exec.Command("cmd","/c",command)
+	}else{
+		execCmd = exec.Command("sh","-c",command)
+	}
+	//execCmd.Stdout = os.Stdout
 	execCmd.Stderr = os.Stderr
 	execCmd.Dir = project_path
-	err := execCmd.Run()
+	err := execCmd.Start()
 	if err != nil {
 		fmt.Printf("\nError executing command: %v\n", err)
 	}else{
@@ -49,15 +55,45 @@ func main() {
 	fmt.Printf("\n")
 	return
 	}else{
-	//Write all the print statements in to a log file
-	fmt.Printf("\nHotreload is running with root: %s, build command: %s, exec command: %s\n", *root, *build, *execCmd)
-	fmt.Printf("\nRoot path: %s\n", *root)
-	project_path := parsePath(*root)
-	fmt.Printf("\nParsed root path: %s\n", project_path)
-	commandHandler(*build, project_path)
-	if runtime.GOOS == "windows" {
-		*execCmd = strings.ReplaceAll(*execCmd, "/", "\\")
-	}
-	commandHandler(*execCmd, project_path)
+		//Write all the print statements in to a log file
+		fmt.Printf("\nHotreload is running with root: %s, build command: %s, exec command: %s\n", *root, *build, *execCmd)
+		fmt.Printf("\nRoot path: %s\n", *root)
+		var project_path string = parsePath(*root)
+		fmt.Printf("\nParsed root path: %s\n", project_path)
+		commandHandler(*build, project_path)
+		if runtime.GOOS == "windows" {
+			*execCmd = strings.ReplaceAll(*execCmd, "/", "\\")
+		}
+		commandHandler(*execCmd, project_path)
+		
+		watcher, err := fsnotify.NewWatcher()
+		defer fmt.Printf("\nWatcher closed\n")
+		defer watcher.Close()
+		if err != nil {
+			fmt.Printf("\nError creating watcher: %v\n", err)
+			return
+		}
+		build_parts := strings.Split(*build, " ")
+		if len(build_parts) == 0 {
+			fmt.Printf("\nInvalid build command\n")
+			return
+		}
+		watch_path := build_parts[len(build_parts)-1]
+		watch_path = strings.Replace(watch_path, ".", "",1)
+		fmt.Printf("\nAdding %s to watcher\n", project_path+watch_path)
+		watcher.Add(project_path+watch_path)
+		// watcher.WatchList()
+		// for i := 0; i < len(watcher.WatchList()); i++ {
+		// 	fmt.Printf("\nWatching: %s\n", watcher.WatchList()[i])
+		// }
+		for {
+		select {
+		case event := <-watcher.Events:
+			fmt.Printf("\nFile event detected: %s\n", event.Name)
+		case err := <-watcher.Errors:
+			fmt.Printf("\nFile watch Error detected: %v\n", err)
+			}
+		}
+		fmt.Printf("\n--------Hotreload process Ends--------\n")
 	}
 }
