@@ -10,6 +10,7 @@ import (
 	"strings"
 	"runtime"
 	"io"
+	"path/filepath"
 	"github.com/fsnotify/fsnotify"
 )
 
@@ -33,19 +34,6 @@ func logHandler(message string) {
 	}
 	timestamp := time.Now().Format("2006-01-02 15:04:05.000")
 	logFile.WriteString(fmt.Sprintf("[%s] %s\n", timestamp, message))
-}
-
-func parsePath(path string) string {
-	if strings.Contains(path, ".") {
-		currentDir, err := os.Getwd()
-		if err != nil {
-			logHandler(fmt.Sprintf("Error getting current directory: %v", err))
-			return path
-		}
-		path = strings.Replace(path, ".", currentDir, 1)
-	}
-	path = strings.ReplaceAll(path, "\\", "/")
-	return path
 }
 
 func executionHandler(exec_command string,project_path string) {
@@ -177,7 +165,8 @@ func main() {
 		logHandler("--------Hotreload process Starts--------")
 		logHandler(fmt.Sprintf("Hotreload is running with root: %s, build command: %s, exec command: %s", *root, *build, *var_exec))
 		logHandler(fmt.Sprintf("Root path: %s", *root))
-		var project_path string = parsePath(*root)
+		var project_path string 
+		project_path,_= filepath.Abs(*root)
 		logHandler(fmt.Sprintf("Parsed root path: %s", project_path))
 		buildNdExec(*build, *var_exec, project_path)
 		var err error
@@ -192,9 +181,9 @@ func main() {
 			return
 		}
 		watch_path := build_parts[len(build_parts)-1]
-		watch_path = strings.Replace(watch_path, ".", "",1)
-		logHandler(fmt.Sprintf("Adding %s to watcher", project_path+watch_path))
-		watcher.Add(project_path+watch_path)
+		watch_path = filepath.Join(project_path, watch_path)
+		logHandler(fmt.Sprintf("Adding %s to watcher", watch_path))
+		watcher.Add(watch_path)
 
 		// watcher.WatchList()
 		// for i := 0; i < len(watcher.WatchList()); i++ {
@@ -212,7 +201,7 @@ func main() {
 
 				logHandler(fmt.Sprintf("File event detected: %s", event))
 
-				if event.Has(fsnotify.Write) {
+				if (event.Has(fsnotify.Write) || event.Has(fsnotify.Create)) && strings.HasSuffix(event.Name, ".go") {
 					logHandler(fmt.Sprintf("File modified: %s", event.Name))
 					stopProcess(execCmd)
 					stopProcess(buildCmd)
