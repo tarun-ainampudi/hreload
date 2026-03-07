@@ -39,7 +39,6 @@ func logger(next http.Handler) http.Handler {
 func main() {
 	http.Handle("/", logger(http.HandlerFunc(formHandler)))
 	http.Handle("/greet", logger(http.HandlerFunc(greetHandler)))
-	//new comment to test hot reload functionality of the server
 	fmt.Println("Server running on http://localhost:8080")
 	http.ListenAndServe(":8080", nil)
 }

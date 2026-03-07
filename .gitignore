@@ -1,3 +1,5 @@
+.gitignore
 *.exe
 *.exe~
 open_cmd.bat
+hotreload.log
