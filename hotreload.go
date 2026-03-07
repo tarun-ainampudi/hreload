@@ -35,9 +35,7 @@ func commandHandler(command string,project_path string) {
 		execCmd = exec.Command("cmd","/c",command)
 	}else{
 		execCmd = exec.Command("sh","-c",command)
-		// execCmd.SysProcAttr = &syscall.SysProcAttr{
-		// 	Setpgid: true,
-		// }
+		setProcessGroup(execCmd)
 	}
 	execCmd.Stdout = os.Stdout
 	execCmd.Stderr = os.Stderr
@@ -107,6 +105,7 @@ func main() {
 				fmt.Printf("\nProcess ID: %d\n", execCmd.Process.Pid)
 				pid := execCmd.Process.Pid
 				killProcess(pid)
+				time.Sleep(1000 * time.Millisecond)//to avoid file not exist error
 				commandHandler(*build, project_path)
 				time.Sleep(1000 * time.Millisecond)//to avoid file not exist error
 				commandHandler(*var_exec, project_path)

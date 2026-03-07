@@ -10,3 +10,7 @@ import (
 func killProcess(pid int) {
 	exec.Command("taskkill", "/T", "/F", "/PID", strconv.Itoa(pid)).Run()
 }
+
+func setProcessGroup(cmd *exec.Cmd) {
+	return
+}
