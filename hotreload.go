@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 	"os"
+	"os/signal"
 	"os/exec"
 	"strings"
 	"runtime"
@@ -16,7 +17,9 @@ import (
 //hotreload --root ./project --build "go build -o ./bin/server.exe ./cmd/server" --exec "./bin/server.exe"
 
 var execCmd *exec.Cmd
+var buildCmd *exec.Cmd
 var logFile *os.File
+var watcher *fsnotify.Watcher
 
 func logHandler(message string) {
 	fmt.Printf("%s\n", message)
@@ -45,19 +48,22 @@ func parsePath(path string) string {
 	return path
 }
 
-func commandHandler(command string,project_path string) {
-	logHandler(fmt.Sprintf("Executing command: %s", command))
+func executionHandler(exec_command string,project_path string) {
+	logHandler(fmt.Sprintf("Execution command: %s", exec_command))
 	if runtime.GOOS == "windows" {
-		execCmd = exec.Command("cmd","/c",command)
+		exec_command = strings.ReplaceAll(exec_command, "/", "\\")
+		execCmd = exec.Command("cmd","/c",exec_command)
 	}else{
-		execCmd = exec.Command("sh","-c",command)
+		execCmd = exec.Command("sh","-c",exec_command)
 		setProcessGroup(execCmd)
 	}
 	writer := io.MultiWriter(os.Stdout, logFile)
 	execCmd.Stdout = writer
 	execCmd.Stderr = writer
 	execCmd.Dir = project_path
-	err := execCmd.Start()
+	var err error
+	err = execCmd.Start()
+	logHandler(fmt.Sprintf("Starting command with Process ID: %d", execCmd.Process.Pid))
 	if err != nil {
 		logHandler(fmt.Sprintf("Error executing command: %v", err))
 	}else{
@@ -65,8 +71,98 @@ func commandHandler(command string,project_path string) {
 	}
 }
 
-func main() {
+func buildNdExec(build_command string, execCmdStr string, project_path string) {
+	logHandler(fmt.Sprintf("Build command: %s", build_command))
+	if runtime.GOOS == "windows" {
+		buildCmd = exec.Command("cmd","/c",build_command)
+	}else{
+		buildCmd = exec.Command("sh","-c",build_command)
+		setProcessGroup(buildCmd)
+	}
+	writer := io.MultiWriter(os.Stdout, logFile)
+	buildCmd.Stdout = writer
+	buildCmd.Stderr = writer
+	buildCmd.Dir = project_path
+	var err error
+	err = buildCmd.Start()
+	if err != nil {
+		logHandler(fmt.Sprintf("Error building: %v", err))
+	}
+	logHandler(fmt.Sprintf("Build started PID: %d", buildCmd.Process.Pid))
+	go func() {
+		err := buildCmd.Wait()
 
+		if err != nil {
+			logHandler(fmt.Sprintf("Build failed: %v", err))
+			return
+		}
+
+		logHandler("Build completed successfully")
+
+		executionHandler(execCmdStr, project_path)
+	}()
+}
+
+// handleShutdown sets up a signal handler that listens for interrupt signals (Ctrl+C).
+// When an interrupt is received, it performs a graceful shutdown by stopping the current process,
+// closing the file watcher if it exists, and closing the log file if it exists before exiting.
+func handleShutdown() {
+	sigChan := make(chan os.Signal, 1)
+
+	signal.Notify(sigChan, os.Interrupt)
+
+	go func() {
+		<-sigChan
+
+		logHandler("Ctrl+C detected. Shutting down...")
+
+		stopProcess(execCmd)
+		stopProcess(buildCmd)
+
+		if watcher != nil {
+			logHandler("Closing file watcher and exiting")
+			watcher.Close()
+		}
+
+		if logFile != nil {
+			logHandler("Closing log file")
+			logHandler("---------Hotreload process Ends---------")
+			logFile.Sync()
+			logFile.Close()
+		}
+
+		close(sigChan)
+		os.Exit(0)
+	}()
+}
+
+func stopProcess(stopCmd *exec.Cmd) {
+	if stopCmd == nil || stopCmd.Process == nil {
+		logHandler("stopCmd or Process is nil, cannot stop process")
+		return
+	}
+
+	pid := stopCmd.Process.Pid
+	logHandler(fmt.Sprintf("Stopping process PID: %d", pid))
+
+	killProcess(pid)
+
+	// wait for process to exit to avoid zombies
+	done := make(chan error, 1)
+	go func() {
+		done <- stopCmd.Wait()
+	}()
+
+	select {
+	case <-done:
+		logHandler("Process terminated")
+	case <-time.After(1 * time.Second):
+		logHandler("Process termination timeout")
+	}
+}
+
+func main() {
+	handleShutdown()
 	root := flag.String("root", "", "path to the project folder")
 	build := flag.String("build", "", "command to build the project")
 	var_exec := flag.String("exec", "", "command to execute the project")
@@ -83,16 +179,9 @@ func main() {
 		logHandler(fmt.Sprintf("Root path: %s", *root))
 		var project_path string = parsePath(*root)
 		logHandler(fmt.Sprintf("Parsed root path: %s", project_path))
-		commandHandler(*build, project_path)
-		if runtime.GOOS == "windows" {
-			*var_exec = strings.ReplaceAll(*var_exec, "/", "\\")
-		}
-		time.Sleep(1000 * time.Millisecond)//to avoid file not exist error
-		commandHandler(*var_exec, project_path)
-		
-		watcher, err := fsnotify.NewWatcher()
-		defer logHandler("Watcher closed")
-		defer watcher.Close()
+		buildNdExec(*build, *var_exec, project_path)
+		var err error
+		watcher, err = fsnotify.NewWatcher()
 		if err != nil {
 			logHandler(fmt.Sprintf("Error creating watcher: %v", err))
 			return
@@ -106,32 +195,38 @@ func main() {
 		watch_path = strings.Replace(watch_path, ".", "",1)
 		logHandler(fmt.Sprintf("Adding %s to watcher", project_path+watch_path))
 		watcher.Add(project_path+watch_path)
-		logHandler(fmt.Sprintf("Process ID: %d", execCmd.Process.Pid))
 
 		// watcher.WatchList()
 		// for i := 0; i < len(watcher.WatchList()); i++ {
 		// 	fmt.Printf("\nWatching: %s\n", watcher.WatchList()[i])
 		// }
 
-		for {
+	for {
 		select {
-		case event := <-watcher.Events:
-			logHandler(fmt.Sprintf("File event detected: %s", event))
-			if event.Has(fsnotify.Write) {
-				logHandler(fmt.Sprintf("File modified: %s", event.Name))
-                logHandler("Killing the running process")
-				logHandler(fmt.Sprintf("Process ID: %d", execCmd.Process.Pid))
-				pid := execCmd.Process.Pid
-				killProcess(pid)
-				time.Sleep(900 * time.Millisecond)//to avoid file not exist error
-				commandHandler(*build, project_path)
-				time.Sleep(900 * time.Millisecond)//to avoid file not exist error
-				commandHandler(*var_exec, project_path)
-			}
-		case err := <-watcher.Errors:
-			logHandler(fmt.Sprintf("File watch Error detected: %v", err))
+
+			case event, ok := <-watcher.Events:
+				if !ok {
+					logHandler("Watcher events channel closed")
+					return
+				}
+
+				logHandler(fmt.Sprintf("File event detected: %s", event))
+
+				if event.Has(fsnotify.Write) {
+					logHandler(fmt.Sprintf("File modified: %s", event.Name))
+					stopProcess(execCmd)
+					stopProcess(buildCmd)
+					buildNdExec(*build, *var_exec, project_path)
+				}
+
+			case err, ok := <-watcher.Errors:
+				if !ok {
+					logHandler("Watcher errors channel closed")
+					return
+				}
+
+				logHandler(fmt.Sprintf("File watch Error detected: %v", err))
 			}
 		}
-		logHandler("--------Hotreload process Ends--------")
 	}
 }
