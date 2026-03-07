@@ -3,12 +3,18 @@ package main
 import (
 	"flag"
 	"fmt"
+	"time"
 	"os"
 	"os/exec"
 	"strings"
 	"runtime"
 	"github.com/fsnotify/fsnotify"
 )
+
+//./hotreload --root ./project --build "go build -buildvcs=false -o ./bin/server ./cmd/server" --exec ./bin/server
+//hotreload --root ./project --build "go build -o ./bin/server.exe ./cmd/server" --exec "./bin/server.exe"
+
+var execCmd *exec.Cmd
 
 func parsePath(path string) string {
 	if strings.Contains(path, ".") {
@@ -25,7 +31,6 @@ func parsePath(path string) string {
 
 func commandHandler(command string,project_path string) {
 	fmt.Printf("\nExecuting command: %s\n", command)
-	var execCmd *exec.Cmd
 	if runtime.GOOS == "windows" {
 		execCmd = exec.Command("cmd","/c",command)
 	}else{
@@ -34,7 +39,7 @@ func commandHandler(command string,project_path string) {
 		// 	Setpgid: true,
 		// }
 	}
-	//execCmd.Stdout = os.Stdout
+	execCmd.Stdout = os.Stdout
 	execCmd.Stderr = os.Stderr
 	execCmd.Dir = project_path
 	err := execCmd.Start()
@@ -67,6 +72,7 @@ func main() {
 		if runtime.GOOS == "windows" {
 			*var_exec = strings.ReplaceAll(*var_exec, "/", "\\")
 		}
+		time.Sleep(1000 * time.Millisecond)//to avoid file not exist error
 		commandHandler(*var_exec, project_path)
 		
 		watcher, err := fsnotify.NewWatcher()
@@ -85,6 +91,7 @@ func main() {
 		watch_path = strings.Replace(watch_path, ".", "",1)
 		fmt.Printf("\nAdding %s to watcher\n", project_path+watch_path)
 		watcher.Add(project_path+watch_path)
+		fmt.Printf("\nProcess ID: %d\n", execCmd.Process.Pid)
 		// watcher.WatchList()
 		// for i := 0; i < len(watcher.WatchList()); i++ {
 		// 	fmt.Printf("\nWatching: %s\n", watcher.WatchList()[i])
@@ -96,15 +103,12 @@ func main() {
 			if event.Has(fsnotify.Write) {
 				fmt.Printf("\nFile modified: %s\n", event.Name)
 
-				// fmt.Printf("\nKilling the running process\n")
-				// pid := execCmd.Process.Pid
-				// if runtime.GOOS == "windows" {
-				// 	exec.Command("taskkill", "/T", "/F", "/PID", strconv.Itoa(pid)).Run()
-				// } else {
-				// 	syscall.Kill(-pid, syscall.SIGKILL)
-				// }
-
+				fmt.Printf("\nKilling the running process\n")
+				fmt.Printf("\nProcess ID: %d\n", execCmd.Process.Pid)
+				pid := execCmd.Process.Pid
+				killProcess(pid)
 				commandHandler(*build, project_path)
+				time.Sleep(1000 * time.Millisecond)//to avoid file not exist error
 				commandHandler(*var_exec, project_path)
 			}
 		case err := <-watcher.Errors:
