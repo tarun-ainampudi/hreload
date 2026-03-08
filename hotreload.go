@@ -28,21 +28,22 @@ var noMatch int = 2
 var suffixMatch int = 3
 var ignoreList []string = []string{"vendor", "node_modules", ".git", "bin", "obj", "dist", "build",".vscode",".idea","New folder"}
 
-func logHandler(message string) {
+func logHandler(message string) string {
 	fmt.Printf("%s\n", message)
 	if logFile == nil {
 		var err error
 		logFile, err = os.OpenFile("hotreload.log", os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0666)
 		if err != nil {
 			fmt.Printf("\nError creating log file: %v\n", err)
-			return
+			return "LOG_FILE_CREATION_ERROR"
 		}
 	}
 	timestamp := time.Now().Format("2006-01-02 15:04:05.000")
 	logFile.WriteString(fmt.Sprintf("[%s] %s\n", timestamp, message))
+	return message
 }
 
-func executionHandler(exec_command string,project_path string) {
+func executionHandler(exec_command string,project_path string) string {
 	logHandler(fmt.Sprintf("Execution command: %s", exec_command))
 	if runtime.GOOS == "windows" {
 		exec_command = strings.ReplaceAll(exec_command, "/", "\\")
@@ -60,12 +61,14 @@ func executionHandler(exec_command string,project_path string) {
 	logHandler(fmt.Sprintf("Starting command with Process ID: %d", execCmd.Process.Pid))
 	if err != nil {
 		logHandler(fmt.Sprintf("Error executing command: %v", err))
+		return "COMMAND_EXECUTION_FAILED"
 	}else{
 		logHandler("Command executed successfully")
+		return fmt.Sprintf("%d",execCmd.Process.Pid)
 	}
 }
 
-func buildNdExec(build_command string, execCmdStr string, project_path string) {
+func buildNdExec(build_command string, execCmdStr string, project_path string) string {
 	logHandler(fmt.Sprintf("Build command: %s", build_command))
 	if runtime.GOOS == "windows" {
 		buildCmd = exec.Command("cmd","/c",build_command)
@@ -78,7 +81,9 @@ func buildNdExec(build_command string, execCmdStr string, project_path string) {
 	buildCmd.Stderr = writer
 	buildCmd.Dir = project_path
 	var err error
+	var res string
 	err = buildCmd.Start()
+	res = "BUILD_STARTED"
 	if err != nil {
 		logHandler(fmt.Sprintf("Error building: %v", err))
 	}
@@ -88,13 +93,16 @@ func buildNdExec(build_command string, execCmdStr string, project_path string) {
 
 		if err != nil {
 			logHandler(fmt.Sprintf("Build failed: %v", err))
+			res = "BUILD_FAILED"
 			return
 		}
 
 		logHandler("Build completed successfully")
+		res = "BUILD_COMPLETED"
 
 		executionHandler(execCmdStr, project_path)
 	}()
+	return res
 }
 
 func verifyMatch(list []string, path string) int {
@@ -112,21 +120,21 @@ func verifyMatch(list []string, path string) int {
     return noMatch
 }
 
-func watchHandler(watch_path string) {
+func watchHandler(watch_path string) string {
 	logHandler(fmt.Sprintf("WatchHandler is called for path: %s", watch_path))
 	var err error
 	if watcher == nil {
 		watcher, err = fsnotify.NewWatcher()
 		if err != nil {
 			logHandler(fmt.Sprintf("Error creating watcher: %v", err))
-			return
+			return "WATCHER_CREATION_FAILED"
 		}
 	}
 	var pathInfo os.FileInfo
 	pathInfo, err = os.Stat(watch_path)
 	if err != nil {
 		logHandler(fmt.Sprintf("Error stating watch path: %v", err))
-		return
+		return "WATCH_PATH_STAT_ERROR"
 	}
 	watchList := watcher.WatchList()
 	// for i := 0; i < len(watchList); i++ {
@@ -158,6 +166,7 @@ func watchHandler(watch_path string) {
 			logHandler(fmt.Sprintf("Duplicate - file %s or it's directory is already being watched", watch_path))
 		}
 	}
+	return fmt.Sprintf("%v", watcher.WatchList())
 }
 
 // handleShutdown sets up a signal handler that listens for interrupt signals (Ctrl+C).
@@ -193,17 +202,17 @@ func handleShutdown() {
 	}()
 }
 
-func stopProcess(stopCmd *exec.Cmd) {
+func stopProcess(stopCmd *exec.Cmd) string {
 	if stopCmd == nil || stopCmd.Process == nil {
 		logHandler("stopCmd or Process is nil, cannot stop process")
-		return
+		return "STOP_PROCESS_FAILED_NIL"
 	}
 
 	pid := stopCmd.Process.Pid
 	logHandler(fmt.Sprintf("Stopping process PID: %d", pid))
 
 	killProcess(pid)
-
+	var res string = fmt.Sprintf("KILL_PID_%d", pid)
 	// wait for process to exit to avoid zombies
 	done := make(chan error, 1)
 	go func() {
@@ -212,10 +221,13 @@ func stopProcess(stopCmd *exec.Cmd) {
 
 	select {
 	case <-done:
+		res = fmt.Sprintf("KILLED_PID_%d", pid)
 		logHandler("Process terminated")
 	case <-time.After(1 * time.Second):
+		res = fmt.Sprintf("KILL_PID_TIMEOUT_%d", pid)
 		logHandler("Process termination timeout")
 	}
+	return res
 }
 
 func main() {
