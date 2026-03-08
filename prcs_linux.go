@@ -4,6 +4,7 @@ package main
 
 import (
 	"syscall"
+	"os/exec"
 	)
 
 func killProcess(pid int) {
