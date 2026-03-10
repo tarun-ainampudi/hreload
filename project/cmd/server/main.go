@@ -23,6 +23,7 @@ func greetHandler(w http.ResponseWriter, r *http.Request) {
 	fmt.Println(r.Method, r.URL.Path)
 	if r.Method == http.MethodPost {
 	name := r.FormValue("username")
+	name = handleName(name)
 	fmt.Fprintf(w, `<html><body>Hi %s<br></body></html>`, name)
 	}else {
 		http.Redirect(w, r, "/", http.StatusSeeOther)

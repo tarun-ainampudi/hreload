@@ -44,6 +44,12 @@ func logHandler(message string) string {
 }
 
 func executionHandler(exec_command string,project_path string) string {
+	var err error
+	_, err = os.Stat(filepath.Join(project_path, exec_command))
+	if os.IsNotExist(err) {
+		logHandler(fmt.Sprintf("Executable not found: %s", exec_command))
+		return "EXECUTABLE_NOT_FOUND"
+	}
 	logHandler(fmt.Sprintf("Execution command: %s", exec_command))
 	if runtime.GOOS == "windows" {
 		exec_command = strings.ReplaceAll(exec_command, "/", "\\")
@@ -56,7 +62,6 @@ func executionHandler(exec_command string,project_path string) string {
 	execCmd.Stdout = writer
 	execCmd.Stderr = writer
 	execCmd.Dir = project_path
-	var err error
 	err = execCmd.Start()
 	logHandler(fmt.Sprintf("Starting command with Process ID: %d", execCmd.Process.Pid))
 	if err != nil {
@@ -93,13 +98,12 @@ func buildNdExec(build_command string, execCmdStr string, project_path string) s
 
 		if err != nil {
 			logHandler(fmt.Sprintf("Build failed: %v", err))
+			logHandler("Executing previous successful build if exists")
 			res = "BUILD_FAILED"
-			return
+		}else{
+			logHandler("Build completed successfully - Executing new build")
+			res = "BUILD_COMPLETED"
 		}
-
-		logHandler("Build completed successfully")
-		res = "BUILD_COMPLETED"
-
 		executionHandler(execCmdStr, project_path)
 	}()
 	return res
@@ -185,16 +189,16 @@ func handleShutdown() {
 		stopProcess(execCmd)
 		stopProcess(buildCmd)
 
-		if watcher != nil {
-			logHandler("Closing file watcher and exiting")
-			watcher.Close()
-		}
-
 		if logFile != nil {
 			logHandler("Closing log file")
 			logHandler("---------Hotreload process Ends---------")
 			logFile.Sync()
 			logFile.Close()
+		}
+
+		if watcher != nil {
+			// logHandler("Closing file watcher and exiting")
+			watcher.Close()
 		}
 
 		close(sigChan)
@@ -301,7 +305,7 @@ func main() {
 						logHandler("Stopping the current execution and build processes if running")
 						stopProcess(execCmd)
 						stopProcess(buildCmd)
-						buildNdExec(*build, *var_exec, project_path)
+						logHandler("BUILD_AND_EXEC : " + buildNdExec(*build, *var_exec, project_path))
 					}
 
 				case err, ok := <-watcher.Errors:
