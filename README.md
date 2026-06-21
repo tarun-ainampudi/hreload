@@ -89,3 +89,7 @@ go test -v
 ```bash
 go mod tidy
 ```
+
+## License
+
+This project is licensed under the MIT License.
